@@ -1,0 +1,311 @@
+# AI短剧制作团队 - 完整配置方案 (v9.1)
+# 基于：用户原始 v9.0 -> 优化项：安全/审批/监控/重试/可扩展性/示例值
+meta:
+  name: "AI短剧制作团队"
+  version: "9.1"
+  created_at: "2026-07-01"
+  author: "generated-by-copilot"
+  changelog:
+    - "v9.0 -> v9.1: 增加审批开关、监控指标、重试策略、资源限制、内容审核与机型选择"
+
+project:
+  id: "ai-short-drama-team"
+  root_path: "/root/article/AI短剧制作团队/"
+  output_path: "/root/output/"
+  production_mode: "subagent"         # 总监驱动 + 专员执行
+  team_scale: 6                       # 1 人类总监 + 5 AI
+  principles:
+    - "专业分工：每 agent 专注单一职责"
+    - "单一出口：所有产出落地到 output_path"
+    - "权限隔离：subagent 无递归派发权限"
+    - "可审计：每次决策保存 provenance 与版本"
+  security:
+    secrets_store: "vault"            # 支持: vault / k8s-secrets / env
+    secrets_path: "secret/ai-team/"
+    avoid_plaintext: true
+    content_moderation:
+      enabled: true
+      provider: "openai-moderation"   # or local model
+      block_categories: ["sexual","violence","hate"]
+  compliance:
+    require_human_signoff_for:
+      - "contract_signing"
+      - "final_release"
+      - "sensitive_content"
+    legal_review: true
+
+agents:
+  director:
+    type: "human"
+    role: "项目总负责人"
+    contact: "@director"
+    responsibilities:
+      - "战略方向与关键节点审批"
+      - "最终质量把关（必须人工签发）"
+    communication: ["Slack","Feishu"]
+    working_hours: "09:00-18:00"
+  ai_members:
+    - id: "info-hub"
+      name: "编剧制作人"
+      mode: "primary"
+      role: "创意决策/信息枢纽"
+      work_dir: "/root/article/info-hub/"
+      identity_file: "IDENTITY.md"
+      soul_file: "SOUL.md"
+      permissions:
+        read: true
+        write: true
+        task: true
+      runtime:
+        model: "gpt-4o-mini"
+        max_tokens: 8192
+        concurrency: 2
+      retries:
+        attempts: 2
+        backoff: "exponential"
+      responsibilities:
+        - "选题与市场调研"
+        - "剧本结构与分镜生成"
+        - "任务拆解与分配"
+      outputs:
+        artifacts: ["topic_proposal","script_draft","release_plan"]
+    - id: "asset-mgr"
+      name: "角色设计师"
+      mode: "subagent"
+      role: "数字资产管理"
+      work_dir: "/root/article/asset-mgr/"
+      permissions:
+        read: true
+        write: true
+        task: false
+      runtime:
+        model: "vision-2.0"
+        gpu_required: true
+        resource_limits:
+          cpu: "2"
+          gpu: "1"
+          memory: "8Gi"
+      responsibilities:
+        - "角色立绘/服装/表情库"
+        - "资产版本管理 (LFS/S3)"
+      outputs:
+        artifacts: ["character_model_v*","texture_packs"]
+    - id: "publisher"
+      name: "场景视觉师"
+      mode: "subagent"
+      role: "场景渲染/视觉生产"
+      work_dir: "/root/article/publisher/"
+      runtime:
+        engine_preference: ["Unreal","Blender"]
+        gpu_required: true
+        resource_limits:
+          cpu: "4"
+          gpu: "2"
+          memory: "32Gi"
+      responsibilities:
+        - "场景搭建与实时渲染"
+        - "光照/运镜方案"
+      outputs:
+        artifacts: ["scene_sceneId_render_v*","camera_moves.json"]
+    - id: "analyst"
+      name: "音频导演者"
+      mode: "subagent"
+      role: "音频制作/音效设计"
+      work_dir: "/root/article/analyst/"
+      runtime:
+        model: "audio-gen-v1"
+        resource_limits:
+          cpu: "2"
+          memory: "8Gi"
+      responsibilities:
+        - "语音合成/环境音/配乐"
+      outputs:
+        artifacts: ["voice_tracks","music_stems"]
+    - id: "reviewer"
+      name: "视频合成师"
+      mode: "subagent"
+      role: "视频合成/后期剪辑"
+      work_dir: "/root/article/reviewer/"
+      runtime:
+        model: "video-assembler-v2"
+        resource_limits:
+          cpu: "4"
+          gpu: "1"
+          memory: "16Gi"
+      responsibilities:
+        - "合成/AI剪辑/调色/导出"
+      outputs:
+        artifacts: ["final_mp4","preview_gif","metadata.json"]
+
+pipeline:
+  version: "1.0"
+  stages:
+    - id: "topic_research"
+      name: "选题策划"
+      agent: "info-hub"
+      input: ["keywords"]
+      output: ["topic_proposal"]
+      timeout: "2h"
+    - id: "viral_analysis"
+      name: "爆款分析"
+      agent: "info-hub"
+      input: ["video_url"]
+      output: ["viral_recipe"]
+      timeout: "1h"
+    - id: "script_writing"
+      name: "脚本创作"
+      agent: "info-hub"
+      input: ["topic_proposal","viral_recipe"]
+      output: ["script_draft"]
+      format: "drama-script-template"
+      quality_gate: "pre_script_review"
+      timeout: "6h"
+    - id: "asset_production"
+      name: "资产制作"
+      agents: ["asset-mgr","publisher"]
+      parallel: true
+      input: ["script_draft"]
+      output: ["character_models","scene_renders"]
+      timeout: "12h"
+    - id: "audio_production"
+      name: "音频制作"
+      agent: "analyst"
+      input: ["script_draft","scene_emotion_tags"]
+      output: ["voice_tracks","sfx"]
+      timeout: "4h"
+    - id: "video_synthesis"
+      name: "视频合成"
+      agent: "reviewer"
+      input: ["script_draft","character_models","scene_renders","voice_tracks"]
+      output: ["final_mp4"]
+      format: "1080p_60fps"
+      quality_gate: "post_synthesis_review"
+      timeout: "8h"
+    - id: "hotspot_publishing"
+      name: "热点发布"
+      agent: "info-hub"
+      input: ["final_mp4"]
+      output: ["publish_plan","platform_uploads"]
+      timeout: "1h"
+  concurrency_limits:
+    pipeline_max_parallel_runs: 3
+
+quality_gates:
+  - id: "pre_script_review"
+    checker: "director"
+    criteria:
+      - "length_between: [30,300]"   # scenes/pages
+      - "hook_score: >=7"            # 0-10
+      - "moderation_pass: true"
+  - id: "post_synthesis_review"
+    checker: "director"
+    criteria:
+      - "visual_score: >=7"
+      - "audio_mix_pass: true"
+      - "size_mb: <=500"
+    human_approval_required: true
+
+communication:
+  protocol: "Slack"
+  workspace: "ai-short-drama"
+  channels:
+    - "#production"
+    - "#renders"
+    - "#qa"
+  members:
+    - id: "info-hub"
+      alias: "@编剧制作人"
+      response_style: "script_snippets"
+    - id: "asset-mgr"
+      alias: "@角色设计师"
+      response_style: "artboards"
+    - id: "publisher"
+      alias: "@场景视觉师"
+      response_style: "renders+params"
+    - id: "analyst"
+      alias: "@音频导演者"
+      response_style: "audio_preview"
+    - id: "reviewer"
+      alias: "@视频合成师"
+      response_style: "video_preview"
+  rules:
+    - "总监 @director 在 channel 中 @agent 触发任务"
+    - "紧急任务：包含 tag #urgent 会同时通知人类总监"
+    - "每日 23:00 生成日报并推到 #production"
+
+observability:
+  logging:
+    level: "INFO"
+    ship_to: "elk"                 # elk / grafana / cloudwatch
+    retention_days: 90
+  metrics:
+    collect:
+      - "pipeline_duration"
+      - "stage_success_rate"
+      - "artifact_size"
+      - "cost_per_episode"
+  alerts:
+    - name: "stage_failure"
+      threshold: "1 failure"
+      notify: ["#qa","@director"]
+  audit:
+    provenance_store: "s3://ai-team-provenance/"
+    store_versions: true
+
+costs:
+  currency: "CNY"
+  estimates:
+    daily_video_minutes: 15
+    weekly_episodes: 30
+    cost_model:
+      traditional:
+        team_size: 25
+        per_episode: 20000
+      ai_agent:
+        team_size: 6
+        per_episode: 300
+    savings_note: "估算值，实际以运行监控数据为准"
+
+storage:
+  artifacts:
+    location: "s3://ai-team-artifacts/"
+    retention_days: 365
+    lfs_for_assets: true
+  models:
+    model_repo: "s3://ai-models/"
+    pinned_versions:
+      - name: "gpt-4o-mini"
+        version: "2026-06"
+      - name: "vision-2.0"
+        version: "2026-05"
+
+runtime:
+  defaults:
+    max_concurrency_per_agent: 4
+    model_selection_policy: "cost_vs_quality"   # options: quality_first, cost_first
+  failover:
+    retry_attempts: 2
+    retry_backoff: "exponential"
+    fallback_agent: "info-hub"
+
+ci:
+  validate_yaml_schema: true
+  schema_version: "ai-team-schema-1.0"
+  pre_deploy_checks:
+    - "security_scan"
+    - "moderation_test"
+    - "resource_quota_check"
+
+quick_start:
+  curl_command: |
+    curl -X POST https://api.ai-agent-hub.example.com/teams/launch \
+      -H "Content-Type: application/yaml" \
+      -H "Authorization: Bearer $API_TOKEN" \
+      -d @ai_short_drama_team_v9.1.yaml
+  notes:
+    - "请先在 secrets_store 配置 API_TOKEN 与 cloud credentials"
+    - "首次运行会创建工作区并在 Slack 通知"
+
+notes:
+  - "所有最终签发与对外发布必须由 director 手动批准"
+  - "content_moderation 在 pipeline 入参时会被自动触发"
